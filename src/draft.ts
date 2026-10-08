@@ -1,4 +1,4 @@
-import { AdoClient, WorkItem } from "./ado.js";
+import { AdoClient, WorkItem, trimFields } from "./ado.js";
 import { Rules } from "./rules.js";
 import { DayEvidence, SessionRecord, roundAndCapHours, pathsOverlap } from "./worklog.js";
 
@@ -14,6 +14,8 @@ export interface TicketDraft {
   headline?: string;
   title?: string;
   workItemType?: string;
+  /** Every field on the item at draft time, minus ADO's bookkeeping and long text. */
+  fields?: Record<string, any>;
   error?: string; // populated when the ticket can't be drafted (rules, not found…)
   sessions: string[]; // session ids feeding this draft
   hours: number;
@@ -296,6 +298,9 @@ function applyWorkItem(draft: TicketDraft, wi: WorkItem, rules: Rules, callerEma
   draft.currentState = f["System.State"];
   draft.currentCompleted = f["Microsoft.VSTS.Scheduling.CompletedWork"];
   draft.currentRemaining = f["Microsoft.VSTS.Scheduling.RemainingWork"];
+  // the whole item was fetched anyway — withholding it sent callers to the browser to
+  // check a field they had just written
+  draft.fields = trimFields(f);
 
   // rules: who/what/where
   const a = rules.applies;

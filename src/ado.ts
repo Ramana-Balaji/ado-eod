@@ -15,6 +15,39 @@ export interface WorkItem {
   fields: Record<string, any>;
 }
 
+export interface WorkItemRelation {
+  rel: string;
+  url: string;
+  attributes?: Record<string, any>;
+}
+
+/**
+ * Bookkeeping ADO attaches to every item (tree levels, watermarks, link counts). Returning it
+ * buries the handful of fields a caller actually asked for, so it is dropped on the way out.
+ */
+const NOISE_FIELDS = [
+  /^System\.(Area|Iteration)Level\d$/,
+  /^System\.(AreaId|IterationId|NodeName|Watermark|AuthorizedAs|RevisedDate|AuthorizedDate)$/,
+  /LinkCount$/,
+  /^System\.BoardColumn/,
+  /^System\.BoardLane/,
+];
+
+/** Long-text fields: useful on demand, ruinous in a list of twenty items. */
+const LONG_TEXT = /^System\.(Description|History)$/;
+
+export function trimFields(fields: Record<string, any>, includeLongText = false): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === null || v === undefined || v === "") continue;
+    if (NOISE_FIELDS.some((re) => re.test(k))) continue;
+    if (!includeLongText && LONG_TEXT.test(k)) continue;
+    // identities come back as a ten-key object; the display name is the answer
+    out[k] = v && typeof v === "object" && "displayName" in v ? v.displayName : v;
+  }
+  return out;
+}
+
 export interface TypeField {
   name: string;
   referenceName: string;
@@ -131,6 +164,11 @@ export class AdoClient {
 
   async getWorkItem(id: number): Promise<WorkItem> {
     return this.req("GET", `${this.base}/_apis/wit/workitems/${id}?$expand=fields&api-version=${API}`);
+  }
+
+  /** Same item, plus relations — parent/child links live there, not in fields. */
+  async getWorkItemFull(id: number): Promise<WorkItem & { relations?: WorkItemRelation[] }> {
+    return this.req("GET", `${this.base}/_apis/wit/workitems/${id}?$expand=all&api-version=${API}`);
   }
 
   async getWorkItems(ids: number[]): Promise<WorkItem[]> {

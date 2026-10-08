@@ -7,7 +7,7 @@ import { z } from "zod";
 import { loadRules, writeUserRules, rememberComment, recallComment } from "./rules.js";
 import { parseAdoInput, parseWorkItemUrl } from "./setup.js";
 import { collectDay, localToday, dayRange } from "./worklog.js";
-import { AdoClient } from "./ado.js";
+import { AdoClient, trimFields } from "./ado.js";
 import { buildDrafts, bulletList, proseLines, missingRequiredFields, resolveSectionField, SCENARIO_HEADING_RE, LEGACY_FOOTER_RE, findEodComment } from "./draft.js";
 import { report, ReportView } from "./report.js";
 import { checkForUpdate, installLatest, markInstalled, currentVersion, managedCli, APP_DIR, UpdateStatus } from "./update.js";
@@ -260,6 +260,49 @@ server.tool(
 );
 
 server.tool(
+  "eod_read",
+  "Read work items as they stand right now (read-only): every field, state, parent and children. Use it to check a value before changing it, or to confirm a write landed — eod_draft only reports hours and state.",
+  {
+    tickets: z.array(z.number()).optional().describe("Work item ids"),
+    ticketUrls: z.array(z.string()).optional().describe("Work item LINKS, if the user pasted them instead of ids"),
+    includeLongText: z
+      .boolean()
+      .optional()
+      .describe("Include Description and History — long, so off by default"),
+  },
+  async ({ tickets, ticketUrls, includeLongText }) => {
+    const blocked = notReady();
+    if (blocked) return blocked;
+    const ids = [...(tickets ?? []), ...(ticketUrls ?? []).map((u) => parseWorkItemUrl(u)?.id).filter((n): n is number => !!n)];
+    const seen = new Set<number>();
+    const out: unknown[] = [];
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      try {
+        const wi = await ado.getWorkItemFull(id);
+        const rel = (wi.relations ?? []).filter((r) => r.rel.startsWith("System.LinkTypes.Hierarchy"));
+        const idOf = (url: string) => Number(url.split("/").pop());
+        out.push({
+          id: wi.id,
+          rev: wi.rev,
+          project: wi.fields["System.TeamProject"],
+          type: wi.fields["System.WorkItemType"],
+          title: wi.fields["System.Title"],
+          state: wi.fields["System.State"],
+          parent: rel.find((r) => r.rel.endsWith("Reverse"))?.url ? idOf(rel.find((r) => r.rel.endsWith("Reverse"))!.url) : null,
+          children: rel.filter((r) => r.rel.endsWith("Forward")).map((r) => idOf(r.url)),
+          fields: trimFields(wi.fields, includeLongText ?? false),
+        });
+      } catch (e: any) {
+        out.push({ id, error: e.message?.slice(0, 400) ?? String(e) });
+      }
+    }
+    return json(out);
+  },
+);
+
+server.tool(
   "eod_post",
   "Write confirmed EOD updates to Azure DevOps. ONLY call after the user explicitly confirmed the exact draft in chat. Refuses without confirmed=true. Skips hour fields when the day's marker comment already exists (idempotent).",
   {
@@ -278,6 +321,10 @@ server.tool(
           .record(z.string(), z.any())
           .optional()
           .describe("Fields set directly (not appended) — e.g. the tester identity field on completion"),
+        parentId: z
+          .number()
+          .optional()
+          .describe("Re-parent this item under the given work item id. ADO enforces its own type rules (Epic → Feature → Story → Task)"),
       }),
     ),
   },
@@ -386,7 +433,19 @@ server.tool(
           const fresh = await ado.getWorkItem(u.ticketId);
           await ado.updateWorkItem(u.ticketId, fresh.rev, fields, markdownFields);
         }
-        results.push({ ticketId: u.ticketId, ok: true, skippedHours: skipHours });
+        // last, so a rejected parent (ADO's type rules) can't lose the comment and fields
+        let relinked: number | undefined;
+        if (u.parentId !== undefined) {
+          const fresh = await ado.getWorkItemFull(u.ticketId);
+          const current = (fresh.relations ?? []).find((r) => r.rel === "System.LinkTypes.Hierarchy-Reverse");
+          if (current && Number(current.url.split("/").pop()) === u.parentId) {
+            relinked = u.parentId; // already there — ADO would add a duplicate relation
+          } else {
+            await ado.linkToParent(u.ticketId, fresh.rev, u.parentId);
+            relinked = u.parentId;
+          }
+        }
+        results.push({ ticketId: u.ticketId, ok: true, skippedHours: skipHours, ...(relinked !== undefined ? { parentId: relinked } : {}) });
       } catch (e: any) {
         results.push({ ticketId: u.ticketId, ok: false, error: e.message?.slice(0, 400) ?? String(e) });
       }

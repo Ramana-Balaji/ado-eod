@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { activeMinutes, classifyWorkType, extractTicketIds, cleanPrompt, roundAndCapHours, dayRange, inRange, localToday, repoHasSession, pathsOverlap } from "../src/worklog.js";
 import { attribute, splitHours, findEodComment, buildDrafts, resolveSectionField, toBullets, proseLines, missingRequiredFields, SCENARIO_HEADING_RE, EOD_MARKER_RE, LEGACY_FOOTER_RE } from "../src/draft.js";
-import { buildCreateOps, ruleErrors } from "../src/ado.js";
+import { buildCreateOps, ruleErrors, trimFields } from "../src/ado.js";
 import { BASE_REDACT_PATTERNS } from "../src/rules.js";
 import type { Rules } from "../src/rules.js";
 import type { DayEvidence, SessionRecord } from "../src/worklog.js";
@@ -513,4 +513,26 @@ test("LEGACY_FOOTER_RE catches the footer shapes eod_post must reject", () => {
   assert.equal(LEGACY_FOOTER_RE.test("work\n\n---\n`eod:2026-08-07:461712ca`"), true);
   assert.equal(LEGACY_FOOTER_RE.test("work\n\neod:2026-08-07:"), true); // unfenced
   assert.equal(LEGACY_FOOTER_RE.test("- shipped on 2026-08-07"), false); // a real date in content is fine
+});
+
+test("trimFields keeps real values and drops ADO's bookkeeping", () => {
+  const out = trimFields({
+    "System.Title": "Epic",
+    "Microsoft.VSTS.Scheduling.Effort": 9,
+    "Microsoft.VSTS.Common.BusinessValue": 0, // zero is a value, not an absence
+    "System.AssignedTo": { displayName: "Ramana", uniqueName: "r@x", imageUrl: "..." },
+    "System.AreaLevel1": "p",
+    "System.Watermark": 123,
+    "System.ExternalLinkCount": 0,
+    "System.Description": "long",
+    "System.BoardColumn": "Doing",
+    "Microsoft.VSTS.Common.Risk": null,
+  });
+  assert.deepEqual(out, {
+    "System.Title": "Epic",
+    "Microsoft.VSTS.Scheduling.Effort": 9,
+    "Microsoft.VSTS.Common.BusinessValue": 0,
+    "System.AssignedTo": "Ramana",
+  });
+  assert.equal(trimFields({ "System.Description": "long" }, true)["System.Description"], "long");
 });
