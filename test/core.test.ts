@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { activeMinutes, classifyWorkType, extractTicketIds, cleanPrompt, roundAndCapHours, dayRange, inRange, localToday, repoHasSession, pathsOverlap } from "../src/worklog.js";
 import { attribute, splitHours, findEodComment, buildDrafts, resolveSectionField, toBullets, proseLines, missingRequiredFields, SCENARIO_HEADING_RE, EOD_MARKER_RE, LEGACY_FOOTER_RE } from "../src/draft.js";
-import { buildCreateOps, ruleErrors, trimFields } from "../src/ado.js";
+import { buildCreateOps, ruleErrors, trimFields, cachePersistenceHint, allowPlaintextCache, isHeadless } from "../src/ado.js";
 import { BASE_REDACT_PATTERNS } from "../src/rules.js";
 import type { Rules } from "../src/rules.js";
 import type { DayEvidence, SessionRecord } from "../src/worklog.js";
@@ -535,4 +535,51 @@ test("trimFields keeps real values and drops ADO's bookkeeping", () => {
     "System.AssignedTo": "Ramana",
   });
   assert.equal(trimFields({ "System.Description": "long" }, true)["System.Description"], "long");
+});
+
+test("cachePersistenceHint only fires for the Linux keyring failure it can actually fix", () => {
+  const keyring = new Error("Unable to read from the system keyring (libsecret).");
+  const strict = { ADO_EOD_STRICT_CACHE: "1" } as any;
+  // strict mode on Linux is the only case that still surfaces the keyring error
+  assert.equal(cachePersistenceHint(keyring, "linux", strict).includes("libsecret-1-dev"), true);
+  // default mode absorbs it into the 0600 file cache — no error to annotate
+  assert.equal(cachePersistenceHint(keyring, "linux", {} as any), "");
+  // mac/Windows have their own backends — the advice would be wrong there
+  assert.equal(cachePersistenceHint(keyring, "darwin", strict), "");
+  assert.equal(cachePersistenceHint(keyring, "win32", strict), "");
+  // an unrelated Linux failure (expired token, network) must not blame the keyring
+  assert.equal(cachePersistenceHint(new Error("AADSTS700082: refresh token expired"), "linux", strict), "");
+});
+
+test("isHeadless picks device code only where no browser can open", () => {
+  // desktop Linux: a display is present, so the browser flow works
+  assert.equal(isHeadless({ DISPLAY: ":0" } as any, "linux"), false);
+  // SSH / container / CI: no display at all -> device code
+  assert.equal(isHeadless({} as any, "linux"), true);
+  // WSL has no DISPLAY but does hand the URL to the Windows browser
+  assert.equal(isHeadless({ WSL_DISTRO_NAME: "Ubuntu" } as any, "linux"), false);
+  // mac and Windows always have a browser
+  assert.equal(isHeadless({} as any, "darwin"), false);
+  assert.equal(isHeadless({} as any, "win32"), false);
+  // explicit override wins everywhere
+  assert.equal(isHeadless({ ADO_EOD_DEVICE_CODE: "1" } as any, "darwin"), true);
+});
+
+test("plaintext cache is the default, strict mode is opt-in", () => {
+  // WSL/Codespaces have no keyring; erroring there means re-signing in every call
+  assert.equal(allowPlaintextCache({} as any), true);
+  assert.equal(allowPlaintextCache({ ADO_EOD_STRICT_CACHE: "1" } as any), false);
+});
+
+test("computed AreaId/IterationId are never demanded from the caller", () => {
+  // real shape from a live Agile template: flagged alwaysRequired, no default, yet
+  // read-only — ADO derives them from the *Path fields and rejects direct writes
+  const typeFields = [
+    { name: "Iteration Id", referenceName: "System.IterationId", alwaysRequired: true, defaultValue: null },
+    { name: "Area Id", referenceName: "System.AreaId", alwaysRequired: true, defaultValue: null },
+    { name: "Value Area", referenceName: "Microsoft.VSTS.Common.ValueArea", alwaysRequired: true, defaultValue: "Business" },
+    { name: "Story Points", referenceName: "Microsoft.VSTS.Scheduling.StoryPoints", alwaysRequired: true, defaultValue: null },
+  ];
+  const missing = missingRequiredFields(typeFields, { "System.Title": "t", "System.Description": "d" });
+  assert.deepEqual(missing.map((m) => m.field), ["Microsoft.VSTS.Scheduling.StoryPoints"]); // a genuinely settable gap still reported
 });
