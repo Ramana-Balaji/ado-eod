@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { activeMinutes, classifyWorkType, extractTicketIds, cleanPrompt, roundAndCapHours, dayRange, inRange, localToday, repoHasSession, pathsOverlap } from "../src/worklog.js";
 import { attribute, splitHours, findEodComment, buildDrafts, resolveSectionField, toBullets, proseLines, missingRequiredFields, SCENARIO_HEADING_RE, EOD_MARKER_RE, LEGACY_FOOTER_RE } from "../src/draft.js";
 import { buildCreateOps, ruleErrors, trimFields, cachePersistenceHint, allowPlaintextCache, isHeadless } from "../src/ado.js";
-import { BASE_REDACT_PATTERNS } from "../src/rules.js";
+import { BASE_REDACT_PATTERNS, loadRules } from "../src/rules.js";
 import type { Rules } from "../src/rules.js";
 import type { DayEvidence, SessionRecord } from "../src/worklog.js";
 
@@ -261,6 +261,18 @@ test("draft auto-fills summary/next from evidence — never interrogates for dai
   const { drafts: d2 } = await buildDrafts(fakeAdo, draftRules, { evidence, tickets: [42], notes: "Chased the redirect loop." });
   assert.equal(d2[0].commentMarkdown.includes("- Chased the redirect loop"), true); // bulleted, period trimmed
   assert.equal(d2[0].autoFilled.includes("summary"), false);
+  // status-report lines (shipped template): defaults N/A, blocker flips Status and unlocks owner/eta
+  const shipped = { ...draftRules, comment: { ...draftRules.comment, template: loadRules().rules.comment.template } } as Rules;
+  const { drafts: d0 } = await buildDrafts(fakeAdo, shipped, { evidence, tickets: [42] });
+  assert.equal(d0[0].commentMarkdown.includes("**Status:** In Progress"), true);
+  assert.equal(d0[0].commentMarkdown.includes("**Dependency Owner:** N/A"), true);
+  const { drafts: d3 } = await buildDrafts(fakeAdo, shipped, {
+    evidence, tickets: [42], status: { blocker: "API key pending", owner: "Ravi", pr: "PR 812" },
+  });
+  const c = d3[0].commentMarkdown;
+  assert.equal(c.includes("**Status:** Blocked"), true);
+  assert.equal(c.includes("**Dependency Owner:** Ravi"), true);
+  assert.equal(c.includes("**PR / Build / Deployment:** PR 812"), true);
 });
 
 test("extractTicketIds is case-sensitive and numeric-only — utf-8/iso-8859 are not tickets", () => {

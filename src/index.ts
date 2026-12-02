@@ -134,8 +134,12 @@ server.tool(
       .array(z.string())
       .optional()
       .describe("How the work was verified, as short bullets — the server routes these to the org's test-scenario FIELD; never paste them into notes or the comment"),
+    status: z
+      .object({ blocker: z.string().optional(), owner: z.string().optional(), eta: z.string().optional(), testing: z.string().optional(), pr: z.string().optional() })
+      .optional()
+      .describe("Status-report lines, only what the user or evidence states: blocker (sets Status: Blocked; owner/eta only apply with it), testing (e.g. 'Unit tested (doc attached)'), pr (PR link / build # / env only — never testing notes). Omitted = N/A."),
   },
-  async ({ date, tickets, ticketUrls, notes, headline, completion, testScenarios }) => {
+  async ({ date, tickets, ticketUrls, notes, headline, completion, testScenarios, status }) => {
     // a pasted link carries org (+project) — adopt it so first use needs no setup
     const fromUrls = (ticketUrls ?? []).map(parseWorkItemUrl);
     const withOrg = fromUrls.find((u) => u.org);
@@ -153,7 +157,7 @@ server.tool(
     }
     const authorDisplayName = await ado.whoAmI().then((m) => m.displayName).catch(() => undefined);
     const result = await buildDrafts(ado, rules, {
-      evidence, tickets: ids.length ? ids : undefined, notes, headline, completion, testScenarios,
+      evidence, tickets: ids.length ? ids : undefined, notes, headline, completion, testScenarios, status,
       knownCommentIds, authorDisplayName, dayStartMs: range.startMs, dayEndMs: range.endMs,
     });
     return json(result);

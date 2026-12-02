@@ -45,6 +45,8 @@ export interface DraftInput {
   completion?: { ticketId: number; tester?: string }; // user says work is complete
   headline?: string; // plain-English one-liner for non-technical readers
   testScenarios?: string[]; // routed to the org's test-scenario FIELD, never the comment
+  /** Status-report lines; each defaults to N/A (testing derives from testScenarios). */
+  status?: { blocker?: string; owner?: string; eta?: string; testing?: string; pr?: string };
   knownCommentIds?: Record<number, number>; // ticketId → comment id we posted today
   authorDisplayName?: string; // for recognising our own same-day comment
   dayStartMs?: number;
@@ -452,6 +454,14 @@ function buildComment(draft: TicketDraft, sessions: SessionRecord[], input: Draf
     testScenarios: inComment, // legacy templates that still loop over it keep working
     testScenariosSection: inComment.length ? `**Test scenarios**\n${bulletList(inComment)}\n` : "",
     next,
+    // status-report lines — Status and Next are derived together so they can't contradict
+    status: input.status?.blocker ? "Blocked" : draft.proposedState ? "Ready for Test" : "In Progress",
+    percent: draft.percentAfter == null ? "N/A" : `${draft.percentAfter}%`,
+    blocker: input.status?.blocker || "N/A",
+    owner: (input.status?.blocker && input.status.owner) || "N/A",
+    eta: (input.status?.blocker && input.status.eta) || "N/A",
+    testing: input.status?.testing || (scenarios.length ? "Unit tested" : "Not started"),
+    pr: input.status?.pr || "N/A",
   };
 
   // Only what nothing can derive is still flagged: a summary with zero evidence, and

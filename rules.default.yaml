@@ -31,9 +31,16 @@ comment: # format + mandatory sections
     **{{workType}}** — {{date}}
 
     {{headlineSection}}
+    **Status:** {{status}}
+    **Completed:** {{percent}}
     {{summary}}
     {{testScenariosSection}}
     **Next:** {{next}}
+    **Blocker / Dependency:** {{blocker}}
+    **Dependency Owner:** {{owner}}
+    **ETA:** {{eta}}
+    **Testing Status:** {{testing}}
+    **PR / Build / Deployment:** {{pr}}
   signoffTemplate: | # appended ONLY when completion is proposed
     **Status:** complete — tested with {{testerMention}}.
     - {{testerMention}} please confirm and close if it works as expected.
